@@ -1,0 +1,56 @@
+{
+  "name": "@fibersse/react",
+  "version": "0.1.0",
+  "description": "React hooks for fibersse — replace polling with SSE invalidation in one line",
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "dev": "tsup src/index.ts --format cjs,esm --dts --watch",
+    "lint": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "sse",
+    "server-sent-events",
+    "fiber",
+    "fibersse",
+    "react",
+    "hooks",
+    "real-time",
+    "cache-invalidation",
+    "polling-replacement",
+    "tanstack-query",
+    "react-query",
+    "swr"
+  ],
+  "author": "Vinod Morya <vinod@personacart.com> (https://github.com/vinod-morya)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vinod-morya/fibersse-react"
+  },
+  "homepage": "https://github.com/vinod-morya/fibersse#integration-with-tanstack-query--swr",
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "react": "^19.0.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.0.0"
+  }
+}
