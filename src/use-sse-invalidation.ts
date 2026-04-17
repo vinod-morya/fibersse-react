@@ -133,9 +133,8 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
   const handleSignal = useCallback(
     (data: unknown) => {
       if (!onSignal) return;
-      // Signal events don't have a topic field — the topic is the SSE topic
-      // The caller knows which topics they subscribed to
-      onSignal("refresh");
+      const event = data as { signal?: string };
+      onSignal(event?.signal ?? "refresh");
     },
     [onSignal]
   );
@@ -148,23 +147,6 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
       progress: handleProgress,
       complete: handleComplete,
       signal: handleSignal,
-      // Pass through any custom event handlers from the caller
-      ...sseConfig.topics.reduce(
-        (acc, topic) => {
-          // Don't override the built-in handlers
-          if (!["invalidate", "batch", "progress", "complete", "signal"].includes(topic)) {
-            acc[topic] = (data: unknown) => {
-              // Custom topic events fall through to onInvalidate as a generic handler
-              if (onInvalidate && data && typeof data === "object" && "resource" in data) {
-                const event = data as InvalidationEvent;
-                onInvalidate(event.resource, event.action, event.resource_id, event.hint);
-              }
-            };
-          }
-          return acc;
-        },
-        {} as Record<string, (data: unknown) => void>
-      ),
     },
   });
 }

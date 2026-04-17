@@ -44,6 +44,8 @@ export function useSSE(
     onConnect?: (event: ConnectedEvent) => void;
     /** Called when server is shutting down (graceful drain). */
     onServerShutdown?: () => void;
+    /** Called when a connection error occurs (ticket fetch failure, EventSource error). */
+    onError?: (error: unknown) => void;
   }
 ): UseSSEReturn {
   const {
@@ -60,6 +62,7 @@ export function useSSE(
     onEvent,
     onConnect,
     onServerShutdown,
+    onError,
   } = config;
 
   const [connected, setConnected] = useState(false);
@@ -77,6 +80,8 @@ export function useSSE(
   onConnectRef.current = onConnect;
   const onShutdownRef = useRef(onServerShutdown);
   onShutdownRef.current = onServerShutdown;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const disconnect = useCallback(() => {
     if (reconnectRef.current) {
@@ -197,15 +202,17 @@ export function useSSE(
       registerHandlers();
 
       // Error — reconnect
-      es.onerror = () => {
+      es.onerror = (event) => {
         if (!mountedRef.current) return;
+        onErrorRef.current?.(event);
         setConnected(false);
         setConnectionId(null);
         es.close();
         esRef.current = null;
         scheduleReconnect(attemptRef.current);
       };
-    } catch {
+    } catch (err) {
+      onErrorRef.current?.(err);
       scheduleReconnect(attemptRef.current);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
