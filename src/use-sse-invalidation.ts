@@ -1,8 +1,9 @@
 import { useCallback } from "react";
 import { useSSE } from "./use-sse";
-import type { SSEConfig, InvalidationEvent, ProgressEvent, CompleteEvent, BatchEvent } from "./types";
+import type { UseSSEConfig } from "./use-sse";
+import type { InvalidationEvent, ProgressEvent, CompleteEvent, BatchEvent } from "./types";
 
-export interface UseSSEInvalidationConfig extends SSEConfig {
+export interface UseSSEInvalidationConfig extends Omit<UseSSEConfig, "onEvent"> {
   /**
    * Called when any resource is invalidated. This is your cache-busting hook.
    *
@@ -37,52 +38,27 @@ export interface UseSSEInvalidationConfig extends SSEConfig {
 /**
  * High-level hook for cache invalidation via SSE.
  *
- * This is the **primary hook for replacing polling** in React applications.
- * It connects to a fibersse hub and routes events to your cache layer
+ * This is the primary hook for replacing polling in React applications.
+ * Connects to a fibersse hub and routes events to your cache layer
  * (TanStack Query, SWR, or custom).
  *
  * @example
  * ```tsx
- * import { useSSEInvalidation } from '@fibersse/react';
- * import { useQueryClient } from '@tanstack/react-query';
- *
- * function App() {
- *   const queryClient = useQueryClient();
- *
- *   const { connected } = useSSEInvalidation({
- *     topics: ['orders', 'products', 'dashboard'],
- *     onInvalidate: (resource, action, id) => {
- *       queryClient.invalidateQueries({ queryKey: [resource] });
- *       if (id) queryClient.invalidateQueries({ queryKey: [resource, id] });
- *     },
- *     onBatch: (events) => {
- *       const resources = new Set(events.map(e => e.resource));
- *       resources.forEach(r => queryClient.invalidateQueries({ queryKey: [r] }));
- *     },
- *     onProgress: (id, current, total, pct) => {
- *       console.log(`Import ${id}: ${pct}%`);
- *     },
- *     onComplete: (id, status) => {
- *       if (status === 'completed') {
- *         queryClient.invalidateQueries();
- *         toast.success('Operation complete!');
- *       }
- *     },
- *   });
- *
- *   return <div>SSE: {connected ? 'live' : 'connecting...'}</div>;
- * }
+ * const { connected } = useSSEInvalidation({
+ *   channelKey: "creator-panel",
+ *   topics: ["orders", "products", "dashboard"],
+ *   onInvalidate: (resource, action, id) => {
+ *     queryClient.invalidateQueries({ queryKey: [resource] });
+ *   },
+ *   onBatch: (events) => {
+ *     const resources = new Set(events.map(e => e.resource));
+ *     resources.forEach(r => queryClient.invalidateQueries({ queryKey: [r] }));
+ *   },
+ * });
  * ```
  */
 export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
-  const {
-    onInvalidate,
-    onBatch,
-    onProgress,
-    onComplete,
-    onSignal,
-    ...sseConfig
-  } = config;
+  const { onInvalidate, onBatch, onProgress, onComplete, onSignal, ...sseConfig } = config;
 
   const handleInvalidate = useCallback(
     (data: unknown) => {
@@ -90,24 +66,23 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
       const event = data as InvalidationEvent;
       onInvalidate(event.resource, event.action, event.resource_id, event.hint);
     },
-    [onInvalidate]
+    [onInvalidate],
   );
 
   const handleBatch = useCallback(
     (data: unknown) => {
       if (!onBatch && !onInvalidate) return;
       const events = data as BatchEvent;
-
+      if (!Array.isArray(events)) return;
       if (onBatch) {
         onBatch(events);
       } else if (onInvalidate) {
-        // Fallback: call onInvalidate for each event in the batch
         for (const event of events) {
           onInvalidate(event.resource, event.action, event.resource_id, event.hint);
         }
       }
     },
-    [onBatch, onInvalidate]
+    [onBatch, onInvalidate],
   );
 
   const handleProgress = useCallback(
@@ -115,9 +90,9 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
       if (!onProgress) return;
       const event = data as ProgressEvent;
       const { resource_id, current, total, pct, ...hint } = event;
-      onProgress(resource_id, current, total, pct, Object.keys(hint).length > 0 ? hint : undefined);
+      onProgress(resource_id, current, total, pct, Object.keys(hint).length > 0 ? (hint as Record<string, unknown>) : undefined);
     },
-    [onProgress]
+    [onProgress],
   );
 
   const handleComplete = useCallback(
@@ -125,9 +100,9 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
       if (!onComplete) return;
       const event = data as CompleteEvent;
       const { resource_id, status, ...hint } = event;
-      onComplete(resource_id, status, Object.keys(hint).length > 0 ? hint : undefined);
+      onComplete(resource_id, status, Object.keys(hint).length > 0 ? (hint as Record<string, unknown>) : undefined);
     },
-    [onComplete]
+    [onComplete],
   );
 
   const handleSignal = useCallback(
@@ -136,7 +111,7 @@ export function useSSEInvalidation(config: UseSSEInvalidationConfig) {
       const event = data as { signal?: string };
       onSignal(event?.signal ?? "refresh");
     },
-    [onSignal]
+    [onSignal],
   );
 
   return useSSE({
