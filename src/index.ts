@@ -22,6 +22,10 @@
 export { useSSE } from "./use-sse";
 export type { UseSSEReturn } from "./use-sse";
 
+// Tab coordination (exported for advanced use)
+export { TabLeaderCoordinator } from "./tab-leader";
+export type { TabRole, TabMessage, TabLeaderCallbacks } from "./tab-leader";
+
 // High-level invalidation hook
 export { useSSEInvalidation } from "./use-sse-invalidation";
 export type { UseSSEInvalidationConfig } from "./use-sse-invalidation";
