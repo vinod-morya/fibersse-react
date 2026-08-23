@@ -66,7 +66,6 @@ declare class TabLeaderCoordinator {
     private clearLeaderTimeout;
     private clearTimers;
     private broadcast;
-    private isHidden;
 }
 
 /**
@@ -225,7 +224,9 @@ interface SSEConfig extends TicketConfig {
  *   - Circuit breaker: stops hammering dead/auth-failed endpoints
  *   - AbortController on ticket fetch (configurable timeout, default 5s)
  *   - Exponential backoff with jitter on reconnect
- *   - Visibility-aware: closes on tab hidden, reopens on tab visible
+ *   - Visibility-aware: by default STAYS OPEN while hidden (a hidden tab is
+ *     exactly when a notification matters); opt into closing on hidden via
+ *     `keepAliveWhenHidden: false`
  *   - 5s grace period on last-subscriber-unsubscribe (survives SPA nav)
  *   - WeakMap-based event type dedup prevents double-registration
  */
@@ -269,6 +270,26 @@ interface ConnectionManagerConfig {
     circuitBreakerConfig?: CircuitBreakerConfig;
     /** Enable console debug logs. */
     debug?: boolean;
+    /**
+     * Keep the real EventSource open while the tab is hidden (default: true).
+     *
+     * A hidden tab is exactly when a notification matters most (background tab,
+     * locked phone) — closing the connection there means the app goes deaf right
+     * when it needs to ring. Set `false` only if this stream is high-volume and
+     * losing hidden-tab updates is acceptable; the fibersse server already
+     * throttles a backgrounded connection's send rate server-side, so keeping it
+     * open does not mean keeping it at full rate.
+     */
+    keepAliveWhenHidden?: boolean;
+    /**
+     * Query param name used to carry the last received SSE event id on
+     * reconnect (default: "last_event_id"). Native EventSource can't set the
+     * `Last-Event-ID` header itself once a fresh instance is constructed, so the
+     * id has to ride the URL instead. The fibersse server must read this query
+     * param and replay from it — override the name to match your server if it
+     * expects something else.
+     */
+    lastEventIdParam?: string;
 }
 /**
  * Subscribe to SSE events. Returns an unsubscribe function.

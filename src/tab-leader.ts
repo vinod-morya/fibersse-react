@@ -192,8 +192,13 @@ export class TabLeaderCoordinator {
         break;
 
       case "sse-event": {
-        // Only relay to follower tabs; skip when tab is hidden (battery save).
-        if (this.role === "follower" && !this.isHidden()) {
+        // Relay to follower tabs. Previously skipped when this tab itself was
+        // hidden ("battery save") — but a hidden/backgrounded tab is exactly
+        // when a notification (chat ping, incoming-call ring) matters most,
+        // and the cost saved was a JS callback, not a network connection.
+        // Silently dropping it there is the same deafness bug as closing the
+        // leader's EventSource on hidden (see connection-manager.ts).
+        if (this.role === "follower") {
           const { type, data } = msg.payload as { type: string; data: unknown };
           this.callbacks.onRelayedEvent(type, data);
         }
@@ -254,7 +259,4 @@ export class TabLeaderCoordinator {
     }
   }
 
-  private isHidden(): boolean {
-    return typeof document !== "undefined" && document.hidden;
-  }
 }

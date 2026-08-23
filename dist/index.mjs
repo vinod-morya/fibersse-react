@@ -118,7 +118,7 @@ var TabLeaderCoordinator = class {
         );
         break;
       case "sse-event": {
-        if (this.role === "follower" && !this.isHidden()) {
+        if (this.role === "follower") {
           const { type, data } = msg.payload;
           this.callbacks.onRelayedEvent(type, data);
         }
@@ -169,9 +169,6 @@ var TabLeaderCoordinator = class {
       this.channel?.postMessage(msg);
     } catch {
     }
-  }
-  isHidden() {
-    return typeof document !== "undefined" && document.hidden;
   }
 };
 
@@ -354,7 +351,9 @@ function createConnection(key, topics, ticketEndpoint, streamEndpoint, userCfg) 
     onConnect: userCfg.onConnect ?? (() => void 0),
     tabLeaderConfig: userCfg.tabLeaderConfig ?? {},
     circuitBreakerConfig: userCfg.circuitBreakerConfig ?? {},
-    debug: userCfg.debug ?? false
+    debug: userCfg.debug ?? false,
+    keepAliveWhenHidden: userCfg.keepAliveWhenHidden ?? true,
+    lastEventIdParam: userCfg.lastEventIdParam ?? "last_event_id"
   };
   const breaker = new CircuitBreaker({
     ...cfg.circuitBreakerConfig,
@@ -374,6 +373,7 @@ function createConnection(key, topics, ticketEndpoint, streamEndpoint, userCfg) 
     ticketEndpoint,
     streamEndpoint,
     topics,
+    lastEventId: null,
     coordinator: null,
     // assigned below
     breaker,
@@ -485,12 +485,17 @@ async function openConnection(conn) {
     const sseUrl = new URL(cfg.streamEndpoint, base);
     sseUrl.searchParams.set("ticket", ticket);
     sseUrl.searchParams.set("topics", conn.topics.join(","));
+    if (conn.lastEventId) {
+      sseUrl.searchParams.set(cfg.lastEventIdParam, conn.lastEventId);
+    }
     const es = new EventSource(sseUrl.toString(), { withCredentials: true });
     conn.eventSource = es;
     es.addEventListener("connected", (e) => {
       conn.status = "connected";
       conn.reconnectAttempt = 0;
       conn.breaker.recordSuccess();
+      const msgId = e.lastEventId;
+      if (msgId) conn.lastEventId = msgId;
       try {
         const data = JSON.parse(e.data);
         conn.connectionId = data.connection_id ?? null;
@@ -542,7 +547,7 @@ function closeConnection(conn) {
 function scheduleReconnect(conn) {
   const { cfg } = conn;
   if (conn.reconnectAttempt >= cfg.maxReconnectAttempts) return;
-  if (typeof document !== "undefined" && document.hidden) return;
+  if (!cfg.keepAliveWhenHidden && typeof document !== "undefined" && document.hidden) return;
   if (conn.coordinator.getRole() === "follower") return;
   const base = Math.min(
     cfg.baseBackoffMs * Math.pow(2, conn.reconnectAttempt),
@@ -585,6 +590,8 @@ function attachEventListener(es, conn, eventType) {
     } catch {
       return;
     }
+    const msgId = e.lastEventId;
+    if (msgId) conn.lastEventId = msgId;
     conn.messagesReceived++;
     for (const sub of conn.subscribers.values()) {
       try {
@@ -600,7 +607,7 @@ if (typeof document !== "undefined") {
     if (document.hidden) {
       for (const conn of connections.values()) {
         const role = conn.coordinator.getRole();
-        if (role === "leader" || role === "solo") {
+        if ((role === "leader" || role === "solo") && !conn.cfg.keepAliveWhenHidden) {
           closeConnection(conn);
           notifyStatus();
         }
