@@ -1,6 +1,6 @@
 {
   "name": "fibersse-react",
-  "version": "1.2.0-pc",
+  "version": "1.3.0",
   "description": "React hooks for fibersse — replace polling with SSE invalidation in one line",
   "main": "dist/index.js",
   "module": "dist/index.mjs",

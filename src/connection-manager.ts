@@ -8,7 +8,9 @@
  *   - Circuit breaker: stops hammering dead/auth-failed endpoints
  *   - AbortController on ticket fetch (configurable timeout, default 5s)
  *   - Exponential backoff with jitter on reconnect
- *   - Visibility-aware: closes on tab hidden, reopens on tab visible
+ *   - Visibility-aware: by default STAYS OPEN while hidden (a hidden tab is
+ *     exactly when a notification matters); opt into closing on hidden via
+ *     `keepAliveWhenHidden: false`
  *   - 5s grace period on last-subscriber-unsubscribe (survives SPA nav)
  *   - WeakMap-based event type dedup prevents double-registration
  */
@@ -68,6 +70,26 @@ export interface ConnectionManagerConfig {
   circuitBreakerConfig?: CircuitBreakerConfig;
   /** Enable console debug logs. */
   debug?: boolean;
+  /**
+   * Keep the real EventSource open while the tab is hidden (default: true).
+   *
+   * A hidden tab is exactly when a notification matters most (background tab,
+   * locked phone) — closing the connection there means the app goes deaf right
+   * when it needs to ring. Set `false` only if this stream is high-volume and
+   * losing hidden-tab updates is acceptable; the fibersse server already
+   * throttles a backgrounded connection's send rate server-side, so keeping it
+   * open does not mean keeping it at full rate.
+   */
+  keepAliveWhenHidden?: boolean;
+  /**
+   * Query param name used to carry the last received SSE event id on
+   * reconnect (default: "last_event_id"). Native EventSource can't set the
+   * `Last-Event-ID` header itself once a fresh instance is constructed, so the
+   * id has to ride the URL instead. The fibersse server must read this query
+   * param and replay from it — override the name to match your server if it
+   * expects something else.
+   */
+  lastEventIdParam?: string;
 }
 
 // ── Managed connection ───────────────────────────────────────────────────────
@@ -84,6 +106,7 @@ interface ManagedConnection {
   ticketEndpoint: string;
   streamEndpoint: string;
   topics: string[];
+  lastEventId: string | null;
   coordinator: TabLeaderCoordinator;
   breaker: CircuitBreaker;
   messagesReceived: number;
@@ -228,6 +251,8 @@ function createConnection(
     tabLeaderConfig: userCfg.tabLeaderConfig ?? {},
     circuitBreakerConfig: userCfg.circuitBreakerConfig ?? {},
     debug: userCfg.debug ?? false,
+    keepAliveWhenHidden: userCfg.keepAliveWhenHidden ?? true,
+    lastEventIdParam: userCfg.lastEventIdParam ?? "last_event_id",
   };
 
   const breaker = new CircuitBreaker({
@@ -249,6 +274,7 @@ function createConnection(
     ticketEndpoint,
     streamEndpoint,
     topics,
+    lastEventId: null,
     coordinator: null as unknown as TabLeaderCoordinator, // assigned below
     breaker,
     messagesReceived: 0,
@@ -380,6 +406,12 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
     const sseUrl = new URL(cfg.streamEndpoint, base);
     sseUrl.searchParams.set("ticket", ticket);
     sseUrl.searchParams.set("topics", conn.topics.join(","));
+    // Carry the last event id we actually saw into the new EventSource's URL —
+    // a fresh EventSource never sends the browser's own Last-Event-ID header,
+    // so resume must ride the query string instead. Requires server support.
+    if (conn.lastEventId) {
+      sseUrl.searchParams.set(cfg.lastEventIdParam, conn.lastEventId);
+    }
 
     const es = new EventSource(sseUrl.toString(), { withCredentials: true });
     conn.eventSource = es;
@@ -388,6 +420,8 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
       conn.status = "connected";
       conn.reconnectAttempt = 0;
       conn.breaker.recordSuccess();
+      const msgId = (e as MessageEvent).lastEventId;
+      if (msgId) conn.lastEventId = msgId;
       try {
         const data = JSON.parse((e as MessageEvent).data) as ConnectedEvent;
         conn.connectionId = data.connection_id ?? null;
@@ -444,7 +478,7 @@ function closeConnection(conn: ManagedConnection): void {
 function scheduleReconnect(conn: ManagedConnection): void {
   const { cfg } = conn;
   if (conn.reconnectAttempt >= cfg.maxReconnectAttempts) return;
-  if (typeof document !== "undefined" && document.hidden) return;
+  if (!cfg.keepAliveWhenHidden && typeof document !== "undefined" && document.hidden) return;
   if (conn.coordinator.getRole() === "follower") return;
 
   const base = Math.min(
@@ -497,6 +531,8 @@ function attachEventListener(es: EventSource, conn: ManagedConnection, eventType
   es.addEventListener(eventType, (e) => {
     let data: unknown;
     try { data = JSON.parse((e as MessageEvent).data); } catch { return; }
+    const msgId = (e as MessageEvent).lastEventId;
+    if (msgId) conn.lastEventId = msgId;
     conn.messagesReceived++;
     // Relay to all subscribers that handle this event type
     for (const sub of conn.subscribers.values()) {
@@ -512,11 +548,15 @@ function attachEventListener(es: EventSource, conn: ManagedConnection, eventType
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      // Tab hidden — only leader/solo close the real connection.
-      // Followers have no EventSource to close.
+      // Tab hidden — close the real connection only for connections that
+      // opted out of keepAliveWhenHidden (default: stay connected, since a
+      // hidden/backgrounded tab is exactly when a notification matters most;
+      // the fibersse server throttles a backgrounded connection's send rate
+      // on its own, so staying open doesn't mean staying at full rate).
+      // Followers have no EventSource to close either way.
       for (const conn of connections.values()) {
         const role = conn.coordinator.getRole();
-        if (role === "leader" || role === "solo") {
+        if ((role === "leader" || role === "solo") && !conn.cfg.keepAliveWhenHidden) {
           closeConnection(conn);
           notifyStatus();
         }
