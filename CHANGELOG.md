@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.3.0] - 2026-08-24
+
+### Fixed (P0)
+- `keepAliveWhenHidden` (default **true**): the SDK used to close the
+  `EventSource` on `document.hidden` and refuse to reconnect while hidden —
+  the root cause of "the notification never arrives" on a backgrounded tab.
+  `tab-leader.ts` also dropped relayed events on a hidden follower tab; fixed
+  independently.
+- `lastEventId` is now tracked and appended to the reconnect URL as
+  `last_event_id` (configurable via `lastEventIdParam`) — matching the query
+  param [fibersse v1.0.4-pc](https://github.com/vinod-morya/fibersse/releases/tag/v1.0.4-pc)'s
+  `Handler()` now accepts, since a freshly constructed `EventSource` cannot
+  set the `Last-Event-ID` header.
+
+### Note
+This release also brings `main` up to parity with `v1.2.0-pc` (v1.1 cross-tab
+leader election + v1.2.0-pc multi-tab/circuit-breaker/`ConnectionManager`),
+which had shipped and been tagged but never merged back to `main`.
+
 ## [1.0.0] - 2026-04-06
 
 ### Highlights
