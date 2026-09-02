@@ -97,6 +97,7 @@ export interface ConnectionManagerConfig {
 interface ManagedConnection {
   key: string;
   eventSource: EventSource | null;
+  opening: boolean;
   subscribers: Map<string, Subscriber>;
   status: ConnectionStatus;
   connectionId: string | null;
@@ -265,6 +266,7 @@ function createConnection(
   const conn: ManagedConnection = {
     key,
     eventSource: null,
+    opening: false,
     subscribers: new Map(),
     status: "disconnected",
     connectionId: null,
@@ -337,6 +339,17 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
   const role = conn.coordinator.getRole();
   if (role === "follower") return;
 
+  // Reentrancy guard — createConnection() synchronously starts the
+  // TabLeaderCoordinator, which for a solo tab fires onBecomeLeader ->
+  // openConnection(conn) BEFORE subscribeSSE's own caller-side check
+  // (`!conn.eventSource`) can see it, because this function is async and
+  // conn.eventSource stays null until the ticket fetch resolves (~hundreds
+  // of ms later). Without this, two EventSources get built for one
+  // subscribeSSE() call; the first is orphaned (never closed, still open on
+  // the server) and its later onerror poisons the real connection's status.
+  if (conn.opening) return;
+  conn.opening = true;
+
   // Circuit breaker check
   if (!conn.breaker.canAttempt()) {
     conn.status = "blocked";
@@ -347,6 +360,7 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
     // Schedule retry when circuit moves to HALF_OPEN
     const wait = conn.breaker.msUntilProbe() + 100;
     conn.reconnectTimeout = setTimeout(() => openConnection(conn), wait);
+    conn.opening = false;
     return;
   }
 
@@ -441,6 +455,10 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
     registerAllHandlers(es, conn);
 
     es.onerror = () => {
+      // A superseded/orphaned EventSource (e.g. from a since-fixed double
+      // open, or a stale closure after reconnect) must never be allowed to
+      // mutate a connection that has since moved on to a different source.
+      if (conn.eventSource !== es) return;
       conn.status = "error";
       conn.connectionId = null;
       conn.connectedAt = null;
@@ -458,6 +476,8 @@ async function openConnection(conn: ManagedConnection): Promise<void> {
     notifyStatus();
     if (conn.subscribers.size > 0) scheduleReconnect(conn);
     if (cfg.debug) console.debug("[fibersse] openConnection error:", err);
+  } finally {
+    conn.opening = false;
   }
 }
 

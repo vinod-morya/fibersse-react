@@ -398,6 +398,7 @@ function createConnection(key, topics, ticketEndpoint, streamEndpoint, userCfg) 
   const conn = {
     key,
     eventSource: null,
+    opening: false,
     subscribers: /* @__PURE__ */ new Map(),
     status: "disconnected",
     connectionId: null,
@@ -466,6 +467,8 @@ async function openConnection(conn) {
   const { cfg } = conn;
   const role = conn.coordinator.getRole();
   if (role === "follower") return;
+  if (conn.opening) return;
+  conn.opening = true;
   if (!conn.breaker.canAttempt()) {
     conn.status = "blocked";
     notifyStatus();
@@ -474,6 +477,7 @@ async function openConnection(conn) {
     }
     const wait = conn.breaker.msUntilProbe() + 100;
     conn.reconnectTimeout = setTimeout(() => openConnection(conn), wait);
+    conn.opening = false;
     return;
   }
   conn.status = "connecting";
@@ -547,6 +551,7 @@ async function openConnection(conn) {
     });
     registerAllHandlers(es, conn);
     es.onerror = () => {
+      if (conn.eventSource !== es) return;
       conn.status = "error";
       conn.connectionId = null;
       conn.connectedAt = null;
@@ -563,6 +568,8 @@ async function openConnection(conn) {
     notifyStatus();
     if (conn.subscribers.size > 0) scheduleReconnect(conn);
     if (cfg.debug) console.debug("[fibersse] openConnection error:", err);
+  } finally {
+    conn.opening = false;
   }
 }
 function closeConnection(conn) {
